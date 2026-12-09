@@ -165,7 +165,8 @@
 
     <div class="card note" style="font-size:13.5px">
       Đếm hàng thực tế, nhập <b>số chai/túi/hộp nguyên</b> và <b>phần lẻ</b> (nếu có). App tự quy ra ĐVT chuẩn.
-      Hết hàng thì bấm <b>Hết (0)</b>, không để trống.
+      Nhóm <b>Bắt buộc</b> phải đếm đủ (hết hàng thì bấm <b>Hết (0)</b>). Các món khác không bắt buộc:
+      để trống thì giữ nguyên số cũ trong file.
     </div>
 
     <div class="filters" id="filters"></div>
@@ -309,19 +310,22 @@ function tinh(h) {                       // → {tong: số | null (chưa nhập
   const t = docSo(x.tong);
   return { tong: t, n: null, le: null };
 }
-const canDem = h => !h.khongSuDung;
+// Món bắt buộc do máy chủ đánh dấu (danh sách BAT_BUOC trong Code.gs); máy chủ cũ chưa có thì coi mọi món đang dùng là bắt buộc.
+const canDem = h => h.batBuoc === undefined ? !h.khongSuDung : !!h.batBuoc;
 const daDem = h => { const t = tinh(h).tong; return t !== null && !Number.isNaN(t); };
 
 /* ================= VẼ DANH SÁCH ================= */
 function nhomViTri() {
   const thuTu = [], map = {};
   S.data.hang.forEach(h => {
-    const k = h.khongSuDung ? '__ksd' : h.viTri;
+    const k = h.khongSuDung ? '__ksd' : (canDem(h) ? '__bb' : h.viTri);
     if (!map[k]) { map[k] = []; thuTu.push(k); }
     map[k].push(h);
   });
+  const coBatBuocRieng = S.data.hang.some(h => h.batBuoc !== undefined);
   const i = thuTu.indexOf('__ksd'); if (i >= 0) { thuTu.splice(i, 1); thuTu.push('__ksd'); }
-  return thuTu.map(k => ({ k: k, ten: k === '__ksd' ? 'Không sử dụng' : k, hang: map[k] }));
+  const j = thuTu.indexOf('__bb'); if (j >= 0 && coBatBuocRieng) { thuTu.splice(j, 1); thuTu.unshift('__bb'); }
+  return thuTu.map(k => ({ k: k, ten: k === '__ksd' ? 'Không sử dụng' : k === '__bb' ? 'Bắt buộc kiểm hằng ngày' : k, hang: map[k] }));
 }
 
 function veMain() {
@@ -331,7 +335,7 @@ function veMain() {
   $('dlTen').innerHTML = LS.get('kk_ten_' + S.ma, []).map(t => '<option value="' + esc(t) + '">').join('');
 
   const nhom = nhomViTri();
-  $('filters').innerHTML = [['tat_ca', 'Tất cả'], ['chua', 'Chưa đếm']].concat(nhom.filter(g => g.k !== '__ksd').map(g => [g.k, g.ten]))
+  $('filters').innerHTML = [['tat_ca', 'Tất cả'], ['chua', 'Chưa đếm']].concat(nhom.filter(g => g.k !== '__ksd').map(g => [g.k, g.k === '__bb' ? 'Bắt buộc' : g.ten]))
     .map(f => '<button data-loc="' + esc(f[0]) + '" class="' + (S.loc === f[0] ? 'on' : '') + '">' + esc(f[1]) + '</button>').join('');
 
   $('list').innerHTML = nhom.map(g => {
@@ -339,6 +343,7 @@ function veMain() {
     return '<div class="sec' + (dong ? ' closed' : '') + '" data-sec="' + esc(g.k) + '">' +
       '<button class="sh"><span class="chev">▾</span><b>' + esc(g.ten) + '</b><span class="cnt" data-cnt="' + esc(g.k) + '"></span></button>' +
       '<div class="items">' + (dong ? '<p class="note" style="margin:4px 2px">Các mặt hàng đang ghi chú "không sử dụng". Có hàng thì mở ra nhập như bình thường.</p>' : '') +
+      (g.k === '__bb' ? '<p class="note" style="margin:4px 2px;color:var(--red)">Phải đếm đủ các món này mới gửi được. Hết hàng thì bấm Hết (0).</p>' : '') +
       g.hang.map(veItem).join('') + '</div></div>';
   }).join('');
   S.data.hang.forEach(capNhatItem);
@@ -392,7 +397,7 @@ function capNhatItem(h) {
 function capNhatTienDo() {
   const can = S.data.hang.filter(canDem), xong = can.filter(daDem).length;
   $('progBar').style.width = (can.length ? 100 * xong / can.length : 0) + '%';
-  $('progTxt').textContent = 'Đã đếm ' + xong + '/' + can.length + ' mặt hàng';
+  $('progTxt').textContent = 'Bắt buộc: đã đếm ' + xong + '/' + can.length + ' món';
   $('progMiss').textContent = can.length - xong ? 'Còn ' + (can.length - xong) : 'Đủ ✓';
   nhomViTri().forEach(g => {
     const el = document.querySelector('[data-cnt="' + CSS.escape(g.k) + '"]'); if (!el) return;
@@ -411,7 +416,7 @@ function apLoc() {
     let soHien = 0;
     sec.querySelectorAll('.item').forEach(it => {
       const h = hangTheoDong(it.dataset.d);
-      const hien = S.loc !== 'chua' || !daDem(h);
+      const hien = S.loc !== 'chua' || (canDem(h) && !daDem(h));
       it.classList.toggle('hidden', !hien); if (hien) soHien++;
     });
     if (S.loc === 'chua' && !soHien) sec.classList.add('hidden');
@@ -487,12 +492,14 @@ $('btnReview').onclick = () => {
   if (S.head.ngay && S.head.ngay !== S.data.homNay) canhBao.push('Ngày kiểm kê (' + S.head.ngay.split('-').reverse().join('/') + ') khác hôm nay.');
 
   const gui = [];
+  let boTrong = 0;
   S.data.hang.forEach(h => {
     const r = tinh(h);
     if (Number.isNaN(r.tong)) { loi.push('<a href="#" onclick="denItem(' + h.dong + ');return false">' + esc(h.ten) + ': số không hợp lệ</a>'); return; }
     if (r.tong === null) {
-      if (canDem(h)) loi.push('<a href="#" onclick="denItem(' + h.dong + ');return false">' + esc(h.ten) + ': chưa đếm</a>');
-      return;                                   // hàng "không sử dụng" để trống thì không ghi đè
+      if (canDem(h)) loi.push('<a href="#" onclick="denItem(' + h.dong + ');return false">' + esc(h.ten) + ': chưa đếm (bắt buộc)</a>');
+      else if (!h.khongSuDung) boTrong++;
+      return;                                   // món không bắt buộc / "không sử dụng" để trống thì không ghi đè
     }
     const truoc = h.tong;
     if (truoc !== null && truoc > 0 && Math.abs(r.tong - truoc) / truoc > 0.5 && Math.abs(r.tong - truoc) >= (h.quyCach > 1 ? h.quyCach : 2))
@@ -514,7 +521,8 @@ $('btnReview').onclick = () => {
       '<span>Ca</span><span>' + esc(S.head.ca) + '</span>' +
       '<span>Giao ca</span><span>' + esc(S.head.giao) + '</span>' +
       '<span>Nhận ca</span><span>' + esc(S.head.nhan) + '</span>' +
-      '<span>Số mặt hàng</span><span>' + gui.length + '</span></div>';
+      '<span>Số mặt hàng gửi</span><span>' + gui.length + '</span>' +
+      (boTrong ? '<span>Món để trống</span><span>' + boTrong + ' (không bắt buộc, giữ số cũ)</span>' : '') + '</div>';
     if (canhBao.length) html += '<div class="msg warn">Kiểm tra lại ' + canhBao.length + ' chỗ (vẫn gửi được nếu đã đếm đúng):</div><ul>' + canhBao.map(x => '<li>' + x + '</li>').join('') + '</ul>';
     html += '<button class="btn green" id="btnGui">Gửi kiểm kê</button><button class="btn ghost" onclick="dongReview()">Quay lại sửa</button><div id="guiMsg"></div>';
   }
